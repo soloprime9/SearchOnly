@@ -219,7 +219,7 @@ export default function UploadPost() {
   // Daily Video Limit state (Max 2 videos / 24 hours & 25MB max size)
   const [videoDailyStatus, setVideoDailyStatus] = useState(null);
 
-  // Session-only recently uploaded posts tray (purely in-memory, 0 DB writes, auto-expires after 5 min or on refresh)
+  // Session-only recently uploaded posts tray (purely in-memory, 0 DB writes, auto-expires after 10 min or on refresh)
   const [recentPublished, setRecentPublished] = useState([]);
   const [copiedRecentKey, setCopiedRecentKey] = useState(null);
 
@@ -242,6 +242,7 @@ export default function UploadPost() {
         ? window.location.origin
         : "https://www.fondpeace.com";
     const shareUrl = `${origin}/${route}/${id}`;
+    const falconspidoUrl = `https://www.falconspido.com/${route}/${id}`;
     const thumb =
       createdPost.thumbnail ||
       createdPost.linkPreview?.image ||
@@ -256,20 +257,32 @@ export default function UploadPost() {
         category: createdPost.category || category,
         isVideo: isVid,
         url: shareUrl,
-        expiresAt: Date.now() + 5 * 60 * 1000, // 5 minutes in memory
+        falconspidoUrl,
+        expiresAt: Date.now() + 10 * 60 * 1000, // 10 minutes in memory
       },
       ...prev.filter((p) => p._id !== id),
     ]);
   };
 
   const handleCopyRecent = async (item, mode = "both") => {
-    const text = mode === "url" ? item.url : `${item.title}\n${item.url}`;
+    const text =
+      mode === "falconspido"
+        ? item.falconspidoUrl
+        : mode === "url"
+          ? item.url
+          : `${item.title}\n${item.url}`;
     try {
       await navigator.clipboard.writeText(text);
       const key = `${item._id}_${mode}`;
       setCopiedRecentKey(key);
       playTap();
-      toast.success(mode === "url" ? "URL copied!" : "Title + URL copied!");
+      toast.success(
+        mode === "falconspido"
+          ? "FalconSpido URL copied!"
+          : mode === "url"
+            ? "URL copied!"
+            : "Title + URL copied!"
+      );
       setTimeout(() => setCopiedRecentKey(null), 2000);
     } catch {
       toast.error("Could not copy to clipboard");
@@ -1541,7 +1554,7 @@ export default function UploadPost() {
         </form>
       </div>
 
-      {/* Session-Only Just Published Quick-Copy Tray (0 DB writes, auto-clears in 5 min or on refresh) */}
+      {/* Session-Only Just Published Quick-Copy Tray (0 DB writes, auto-clears in 10 min or on refresh) */}
       {recentPublished.length > 0 && (
         <div className="mt-6 p-5 sm:p-6 rounded-3xl bg-[var(--bg-surface)] border border-emerald-500/30 shadow-xl space-y-3.5">
           <div className="flex items-center justify-between gap-2">
@@ -1551,7 +1564,7 @@ export default function UploadPost() {
                 Just Published ({recentPublished.length})
               </h2>
               <span className="text-[10.5px] font-semibold text-zinc-400 bg-white/5 px-2 py-0.5 rounded-full">
-                Auto-clears in 5 min
+                Auto-clears in 10 min
               </span>
             </div>
             <button
@@ -1567,9 +1580,9 @@ export default function UploadPost() {
             {recentPublished.map((item) => (
               <div
                 key={item._id}
-                className="flex flex-col sm:flex-row sm:items-center gap-3 p-3 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-emerald-500/40 transition-colors"
+                className="flex flex-col gap-3 p-3.5 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-emerald-500/40 transition-colors"
               >
-                <div className="flex items-center gap-3 flex-1 min-w-0">
+                <div className="flex items-center gap-3 min-w-0">
                   {item.thumbnail ? (
                     <img
                       src={item.thumbnail}
@@ -1581,8 +1594,8 @@ export default function UploadPost() {
                       {item.isVideo ? <Film className="w-6 h-6" /> : <LinkIcon className="w-5 h-5" />}
                     </div>
                   )}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5 mb-0.5">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-1.5">
                       <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/25">
                         /post/
                       </span>
@@ -1596,10 +1609,13 @@ export default function UploadPost() {
                     <p className="text-[11px] text-blue-400 truncate font-mono">
                       {item.url}
                     </p>
+                    <p className="text-[11px] text-amber-300/90 truncate font-mono">
+                      {item.falconspidoUrl}
+                    </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => handleCopyRecent(item, "both")}
@@ -1621,14 +1637,37 @@ export default function UploadPost() {
                   <button
                     type="button"
                     onClick={() => handleCopyRecent(item, "url")}
-                    className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/15 text-zinc-200 transition cursor-pointer"
-                    title="Copy URL only"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${copiedRecentKey === `${item._id}_url`
+                      ? "bg-emerald-500 text-white"
+                      : "bg-white/10 hover:bg-white/15 text-zinc-200"
+                      }`}
+                    title="Copy FondPeace URL for GSC"
                   >
                     {copiedRecentKey === `${item._id}_url` ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      <Check className="w-3.5 h-3.5" />
                     ) : (
                       <LinkIcon className="w-3.5 h-3.5" />
                     )}
+                    <span>{copiedRecentKey === `${item._id}_url` ? "Copied!" : "FondPeace URL"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleCopyRecent(item, "falconspido")}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${copiedRecentKey === `${item._id}_falconspido`
+                      ? "bg-emerald-500 text-white"
+                      : "bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/30"
+                      }`}
+                    title="Copy FalconSpido URL for GSC"
+                  >
+                    {copiedRecentKey === `${item._id}_falconspido` ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {copiedRecentKey === `${item._id}_falconspido` ? "Copied!" : "FalconSpido URL"}
+                    </span>
                   </button>
 
                   <a
@@ -1636,9 +1675,19 @@ export default function UploadPost() {
                     target="_blank"
                     rel="noopener noreferrer"
                     className="p-2 rounded-xl bg-white/10 hover:bg-white/15 text-zinc-200 transition"
-                    title="Open post"
+                    title="Open FondPeace post"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+
+                  <a
+                    href={item.falconspidoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="p-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-400/25 transition"
+                    title="Open FalconSpido post"
+                  >
+                    <Globe className="w-3.5 h-3.5" />
                   </a>
                 </div>
               </div>
