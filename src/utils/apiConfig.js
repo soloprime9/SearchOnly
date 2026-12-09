@@ -1,5 +1,5 @@
 const RENDER_API = "https://backendk-z915.onrender.com";
-const VERCEL_API = "https://backend-k.vercel.app";
+const VERCEL_API = "https://backend-k-web.vercel.app";
 
 export const getApiBase = () => {
   if (process.env.NEXT_PUBLIC_API_BASE) return process.env.NEXT_PUBLIC_API_BASE;
@@ -8,6 +8,17 @@ export const getApiBase = () => {
 };
 
 export const API_BASE = getApiBase();
+
+/**
+ * Returns ordered, deduplicated backend origins for resilient write failover
+ * when a newly added category hits a legacy enum schema on an older node.
+ */
+export const getWriteApiBases = () => {
+  const candidates = [getApiBase(), VERCEL_API]
+    .filter(Boolean)
+    .map((u) => String(u).replace(/\/+$/, ""));
+  return [...new Set(candidates)];
+};
 
 /**
  * Returns ordered, deduplicated backend origins for resilient SSR & read requests.

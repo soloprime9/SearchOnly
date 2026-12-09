@@ -36,7 +36,7 @@ import {
 import { playTap, playPop, playChime } from "@/utils/soundEffects";
 import { triggerConfetti } from "@/utils/confetti";
 import { toast } from "@/utils/toast";
-import { getApiBase, getAuthHeaders } from "@/utils/apiConfig";
+import { getApiBase, getAuthHeaders, getWriteApiBases } from "@/utils/apiConfig";
 import { POST_CATEGORIES as CATEGORIES, CREATOR_CATEGORIES } from "@/utils/categories";
 import { isBlockedAdultOrSpam } from "@/utils/uploadModeration";
 import { isPlayableShortPost } from "@/utils/postMediaUtils";
@@ -679,6 +679,26 @@ export default function UploadPost() {
     playTap();
   }
 
+  async function postWithCategoryFailover(path, bodyPayload, reqHeaders) {
+    const cleanPath = path.startsWith("/") ? path : `/${path}`;
+    const bases = getWriteApiBases();
+    let lastError = null;
+    for (let i = 0; i < bases.length; i += 1) {
+      try {
+        return await axios.post(`${bases[i]}${cleanPath}`, bodyPayload, { headers: reqHeaders });
+      } catch (err) {
+        lastError = err;
+        const status = err?.response?.status;
+        const msg = String(err?.response?.data?.error || err?.response?.data?.message || "");
+        const isEnumMismatch = status === 500 && /category.*not a valid enum value/i.test(msg);
+        if (!isEnumMismatch || i === bases.length - 1) {
+          throw err;
+        }
+      }
+    }
+    throw lastError;
+  }
+
   const handleAddPollOption = () => {
     if (pollOptions.length < 4) {
       playPop();
@@ -837,7 +857,7 @@ export default function UploadPost() {
           payload.location = location.trim();
         }
 
-        const createRes = await axios.post(`${API}/post/create`, payload, { headers });
+        const createRes = await postWithCategoryFailover("/post/create", payload, headers);
         const created = createRes.data?.post || createRes.data;
         recordSessionUpload(
           created?._id ? created : { ...payload, _id: created?._id },
@@ -896,8 +916,8 @@ export default function UploadPost() {
 
         setStage("saving");
         const extractedTags = (title.match(/#\w+/g) || []).map((t) => t.replace("#", ""));
-        const confirmVidRes = await axios.post(
-          `${API}/demo/confirm`,
+        const confirmVidRes = await postWithCategoryFailover(
+          "/demo/confirm",
           {
             title: title.trim() || `${category} Video`,
             category,
@@ -913,7 +933,7 @@ export default function UploadPost() {
             location: location.trim() || undefined,
             linkPreview: linkPreviewData || undefined,
           },
-          { headers }
+          headers
         );
         const createdVid = confirmVidRes.data?.post || confirmVidRes.data;
         recordSessionUpload(
@@ -945,8 +965,8 @@ export default function UploadPost() {
 
         setStage("saving");
         const extractedTags = (title.match(/#\w+/g) || []).map((t) => t.replace("#", ""));
-        const confirmImgRes = await axios.post(
-          `${API}/demo/confirm`,
+        const confirmImgRes = await postWithCategoryFailover(
+          "/demo/confirm",
           {
             title: title.trim() || `${category} Photo`,
             category,
@@ -958,7 +978,7 @@ export default function UploadPost() {
             location: location.trim() || undefined,
             linkPreview: linkPreviewData || undefined,
           },
-          { headers }
+          headers
         );
         const createdImg = confirmImgRes.data?.post || confirmImgRes.data;
         recordSessionUpload(createdImg, urlData.publicUrl);

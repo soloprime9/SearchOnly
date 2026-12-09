@@ -3,7 +3,7 @@
 import React, { useState, useRef } from "react";
 import Link from "next/link";
 import axios from "axios";
-import { getApiBase, getAuthHeaders } from "@/utils/apiConfig";
+import { getWriteApiBases, getAuthHeaders } from "@/utils/apiConfig";
 import { POST_CATEGORIES as CATEGORIES } from "@/utils/categories";
 import { isBlockedAdultOrSpam } from "@/utils/uploadModeration";
 import { toast } from "@/utils/toast";
@@ -148,7 +148,7 @@ export default function QuickPostComposer({ onPostCreated, currentUserId }) {
     playPop();
 
     try {
-      const apiBase = getApiBase();
+      const bases = getWriteApiBases();
 
       let postPayload = {
         title: mode === "text" ? title.trim() : (title.trim() || pollQuestion.trim() || linkUrl.trim()),
@@ -192,7 +192,21 @@ export default function QuickPostComposer({ onPostCreated, currentUserId }) {
         }
       }
 
-      const res = await axios.post(`${apiBase}/post/create`, postPayload, { headers });
+      let res = null;
+      let lastErr = null;
+      for (let i = 0; i < bases.length; i += 1) {
+        try {
+          res = await axios.post(`${bases[i]}/post/create`, postPayload, { headers });
+          break;
+        } catch (err) {
+          lastErr = err;
+          const status = err?.response?.status;
+          const msg = String(err?.response?.data?.error || err?.response?.data?.message || "");
+          const isEnumMismatch = status === 500 && /category.*not a valid enum value/i.test(msg);
+          if (!isEnumMismatch || i === bases.length - 1) throw err;
+        }
+      }
+      if (!res && lastErr) throw lastErr;
 
       if (res.status === 201 || res.status === 200) {
         playChime();
