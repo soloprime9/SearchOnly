@@ -12,6 +12,7 @@ import { User, Mail, Lock, Eye, EyeOff, ArrowRight, ArrowLeft, Sparkles, AlertCi
 
 const SignUp = () => {
   const [formData, setFormData] = useState({
+    name: "",
     username: "",
     email: "",
     password: "",
@@ -54,11 +55,12 @@ const SignUp = () => {
     setErrorMessage("");
     setSuggestions([]);
 
+    const cleanName = formData.name.trim();
     const cleanUsername = formData.username.trim().toLowerCase();
     const cleanEmail = formData.email.trim().toLowerCase();
 
-    if (!cleanUsername || !cleanEmail || !formData.password) {
-      setErrorMessage("Please fill in username, email, and password");
+    if (!cleanName || !cleanUsername || !cleanEmail || !formData.password) {
+      setErrorMessage("Please fill in display name, username, email, and password");
       playPop();
       return;
     }
@@ -81,6 +83,7 @@ const SignUp = () => {
 
     try {
       const payload = {
+        name: cleanName,
         username: cleanUsername,
         email: cleanEmail,
         password: formData.password,
@@ -110,7 +113,14 @@ const SignUp = () => {
       toast.success("Welcome aboard!");
 
       setTimeout(() => {
-        window.location.href = "/";
+        let nextTarget = "/";
+        try {
+          const redir = new URLSearchParams(window.location.search).get("redirect") || "";
+          if (redir.startsWith("/") && !redir.startsWith("//")) {
+            nextTarget = redir;
+          }
+        } catch (_) {}
+        window.location.href = nextTarget;
       }, 1500);
     } catch (error) {
       playPop();
@@ -205,6 +215,27 @@ const SignUp = () => {
 
           {/* Form */}
           <form onSubmit={handleSubmit} className="space-y-3.5">
+            {/* Display Name Input */}
+            <div>
+              <label className="block text-xs font-semibold text-gray-300 uppercase tracking-wider mb-1.5">
+                Display Name
+              </label>
+              <div className="relative flex items-center">
+                <div className="absolute left-3.5 text-gray-400 pointer-events-none">
+                  <Sparkles className="w-4 h-4" />
+                </div>
+                <input
+                  type="text"
+                  name="name"
+                  required
+                  value={formData.name}
+                  onChange={handleInputChange}
+                  placeholder="Your full name or brand name"
+                  className="w-full pl-10 pr-4 py-2.5 sm:py-3 bg-white/[0.05] border border-white/[0.1] rounded-2xl text-sm text-white placeholder-gray-500 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition-all"
+                />
+              </div>
+            </div>
+
             {/* Username Input */}
             <div>
               <label className="block text-xs font-semibold text-gray-300 uppercase tracking-wider mb-1.5">
