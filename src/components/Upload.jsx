@@ -2,6 +2,8 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import axios from "axios";
+import jwt from "jsonwebtoken";
+import Link from "next/link";
 import {
   UploadCloud,
   Film,
@@ -24,12 +26,18 @@ import {
   ShieldCheck,
   MapPin,
   Copy,
-  Check
+  Check,
+  Edit3,
+  Save,
+  Camera,
+  Loader2,
+  User
 } from "lucide-react";
 import { playTap, playPop, playChime } from "@/utils/soundEffects";
 import { triggerConfetti } from "@/utils/confetti";
 import { toast } from "@/utils/toast";
 import { getApiBase, getAuthHeaders } from "@/utils/apiConfig";
+import { POST_CATEGORIES as CATEGORIES, CREATOR_CATEGORIES } from "@/utils/categories";
 import { isBlockedAdultOrSpam } from "@/utils/uploadModeration";
 import { isPlayableShortPost } from "@/utils/postMediaUtils";
 import { fetchLinkPreview, sanitizeLinkUrl } from "@/utils/linkPreview";
@@ -147,10 +155,19 @@ function compressImageFile(file, maxDimension = 1440, quality = 0.78) {
   });
 }
 
-// ─── Upload a file directly to R2 using a presigned URL ────────────
+// ─── Upload a file directly to R2 using a presigned URL (via dev proxy on localhost) ────
 async function uploadToR2(signedUrl, file, contentType, onProgress) {
-  await axios.put(signedUrl, file, {
-    headers: { "Content-Type": contentType },
+  const isLocalBrowser =
+    typeof window !== "undefined" &&
+    (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+
+  const targetUrl = isLocalBrowser ? "/api/local-r2-proxy" : signedUrl;
+  const headers = isLocalBrowser
+    ? { "Content-Type": contentType, "x-r2-signed-url": signedUrl }
+    : { "Content-Type": contentType };
+
+  await axios.put(targetUrl, file, {
+    headers,
     onUploadProgress: (e) => {
       if (onProgress && e.total) {
         onProgress(Math.round((e.loaded / e.total) * 100));
@@ -163,12 +180,6 @@ const ALLOWED_VIDEO_TYPES = ["video/mp4", "video/webm", "video/ogg", "video/quic
 const ALLOWED_IMAGE_TYPES = [
   "image/png", "image/jpeg", "image/jpg", "image/webp",
   "image/gif", "image/bmp", "image/svg+xml",
-];
-
-const CATEGORIES = [
-  "Entertainment", "Technology", "Cricket", "Sports", "TV Shows",
-  "Reality Shows", "Celebrity News", "Movie News", "Stock Market",
-  "Job Updates", "Health", "Viral News", "Trending News",
 ];
 
 const STAGE_LABELS = {
@@ -222,6 +233,185 @@ export default function UploadPost() {
   // Session-only recently uploaded posts tray (purely in-memory, 0 DB writes, auto-expires after 10 min or on refresh)
   const [recentPublished, setRecentPublished] = useState([]);
   const [copiedRecentKey, setCopiedRecentKey] = useState(null);
+
+  // Logged-in Creator Identity + Inline Quick Update State
+  const [loggedUser, setLoggedUser] = useState(null);
+  const [profileLoading, setProfileLoading] = useState(true);
+  const [showProfileEditor, setShowProfileEditor] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [uploadingProfileAvatar, setUploadingProfileAvatar] = useState(false);
+  const [profileForm, setProfileForm] = useState({
+    name: "",
+    username: "",
+    tagline: "",
+    bio: "",
+    category: "General",
+    location: "",
+    website: "",
+    profilePicture: "",
+  });
+  const profileAvatarInputRef = useRef(null);
+
+  useEffect(() => {
+    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+    if (!token) {
+      setProfileLoading(false);
+      return;
+    }
+
+    let decodedName = "";
+    try {
+      const dec = jwt.decode(token);
+      if (dec && (!dec.exp || dec.exp * 1000 >= Date.now())) {
+        decodedName = dec.username || "";
+      }
+    } catch (_) {}
+
+    const applyProfileState = (u) => {
+      if (!u) return;
+      const rawPic = u.profilePicture || u.profilePic || u.avatar || "";
+      const cleanPic = rawPic && rawPic !== "/Fondpeace.jpg" ? rawPic : "";
+      const rawBio = u.bio && u.bio !== "Add About You" ? u.bio : "";
+      const next = {
+        _id: u._id || "",
+        name: u.name || u.username || decodedName || "",
+        username: u.username || decodedName || "",
+        tagline: u.tagline || "",
+        bio: rawBio,
+        category: u.category || "General",
+        location: u.location || u.city || "",
+        website: u.website || "",
+        profilePicture: cleanPic,
+        isVerified: Boolean(u.isVerified || u.isEmailVerified),
+      };
+      setLoggedUser(next);
+      setProfileForm({
+        name: next.name,
+        username: next.username,
+        tagline: next.tagline,
+        bio: next.bio,
+        category: next.category,
+        location: next.location,
+        website: next.website,
+        profilePicture: next.profilePicture,
+      });
+    };
+
+    // Instant cached load
+    if (decodedName) {
+      try {
+        const cached = localStorage.getItem(`fondpeace_profile_${decodedName.toLowerCase()}`);
+        if (cached) applyProfileState(JSON.parse(cached));
+      } catch (_) {}
+    }
+
+    const API = getApiBase();
+    axios
+      .get(`${API}/user/me`, { headers: { "x-auth-token": token, Authorization: `Bearer ${token}` } })
+      .then((res) => {
+        if (res.data?.success && res.data?.user) {
+          applyProfileState(res.data.user);
+        }
+      })
+      .catch(async () => {
+        if (decodedName) {
+          try {
+            const pRes = await axios.get(`${API}/user/profile-public/${encodeURIComponent(decodedName)}`);
+            if (pRes.data?.Profile?.user) applyProfileState(pRes.data.Profile.user);
+          } catch (_) {}
+        }
+      })
+      .finally(() => setProfileLoading(false));
+
+    const onProfileUpdated = (e) => {
+      if (e.detail) applyProfileState(e.detail);
+    };
+    window.addEventListener("user_profile_updated", onProfileUpdated);
+    return () => window.removeEventListener("user_profile_updated", onProfileUpdated);
+  }, []);
+
+  const handleProfileAvatarUpload = async (imgFile) => {
+    if (!imgFile || !imgFile.type.startsWith("image/")) {
+      toast.error("Please select a valid image file (PNG, JPG, WEBP).");
+      return;
+    }
+    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+    if (!token) return toast.error("Please log in first.");
+
+    setUploadingProfileAvatar(true);
+    try {
+      const compressed = await compressImageFile(imgFile, 800, 0.85);
+      const API = getApiBase();
+      const headers = { "x-auth-token": token, Authorization: `Bearer ${token}` };
+      const { data: urlData } = await axios.post(
+        `${API}/demo/presign-image`,
+        {
+          filename: compressed.name || `avatar-${Date.now()}.jpg`,
+          contentType: compressed.type || "image/jpeg",
+          fileSize: compressed.size,
+        },
+        { headers }
+      );
+      await uploadToR2(urlData.url, compressed, compressed.type || "image/jpeg");
+      setProfileForm((prev) => ({ ...prev, profilePicture: urlData.publicUrl }));
+      playPop();
+      toast.success("Profile photo ready — click Save Profile to apply!");
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Avatar upload failed.");
+    } finally {
+      setUploadingProfileAvatar(false);
+    }
+  };
+
+  const handleSaveQuickProfile = async (e) => {
+    if (e) e.preventDefault();
+    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+    if (!token) return toast.error("Please log in to update profile.");
+    const cleanName = profileForm.name.trim();
+    if (!cleanName) return toast.error("Display Name cannot be empty.");
+
+    setSavingProfile(true);
+    playTap();
+    try {
+      const API = getApiBase();
+      const headers = {
+        "x-auth-token": token,
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      };
+      const payload = {
+        name: cleanName,
+        username: profileForm.username || loggedUser?.username || "",
+        tagline: profileForm.tagline.trim(),
+        bio: profileForm.bio.trim(),
+        category: profileForm.category || "General",
+        location: profileForm.location.trim(),
+        website: profileForm.website.trim(),
+        profilePicture: profileForm.profilePicture.trim() || loggedUser?.profilePicture || "",
+      };
+      const res = await axios.put(`${API}/user/profile/update`, payload, { headers });
+      const updatedUser = res.data?.user || payload;
+      if (res.data?.token) {
+        localStorage.setItem("token", res.data.token);
+      }
+      const handleKey = (updatedUser.username || payload.username || "").toLowerCase();
+      if (handleKey) {
+        try {
+          const prevCached = JSON.parse(localStorage.getItem(`fondpeace_profile_${handleKey}`) || "{}");
+          localStorage.setItem(`fondpeace_profile_${handleKey}`, JSON.stringify({ ...prevCached, ...payload }));
+        } catch (_) {}
+      }
+      setLoggedUser((prev) => ({ ...(prev || {}), ...payload, isVerified: prev?.isVerified || false }));
+      window.dispatchEvent(new CustomEvent("user_profile_updated", { detail: payload }));
+      setShowProfileEditor(false);
+      playChime();
+      toast.success("Creator profile updated! ✨");
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Could not update profile.");
+    } finally {
+      setSavingProfile(false);
+    }
+  };
 
   useEffect(() => {
     if (recentPublished.length === 0) return;
@@ -807,13 +997,20 @@ export default function UploadPost() {
       if (fileRef.current) fileRef.current.value = "";
 
     } catch (error) {
+      console.error("❌ [Upload Error]", error);
       setStage("error");
       setProgress(0);
       playPop();
       if (error.response) {
-        setErrorMsg(`Server Error: ${error.response.data?.error || error.response.data?.message || "Upload failed"}`);
+        const msg =
+          error.response.data?.error ||
+          error.response.data?.message ||
+          `HTTP ${error.response.status}`;
+        setErrorMsg(`Server Error (${error.response.status}): ${msg}`);
       } else {
-        setErrorMsg("Upload failed. Please check your connection and try again.");
+        setErrorMsg(
+          `Upload failed (${error.message || "Network Error"}). Check local server CMD logs and retry.`
+        );
       }
     }
   }
@@ -839,18 +1036,240 @@ export default function UploadPost() {
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-64 h-32 bg-blue-600/15 rounded-full blur-3xl pointer-events-none" />
 
         {/* Header */}
-        <div className="text-center mb-6 relative z-10">
+        <div className="text-center mb-5 relative z-10">
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-950/50 border border-blue-800/60 text-blue-400 text-xs font-bold mb-3 shadow-sm">
             <Sparkles className="w-3.5 h-3.5" />
             <span>FondPeace Creator Studio</span>
           </div>
           <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-white">
-            Create & Share
+            Create &amp; Share
           </h1>
           <p className="text-xs sm:text-sm text-zinc-400 mt-1.5 max-w-md mx-auto">
             Share short videos, photos, community discussions, or write long-form articles with zero restrictions.
           </p>
         </div>
+
+        {/* Logged-In Creator Identity & Inline Quick Profile Editor (Trust + Bio + Category) */}
+        {!profileLoading && (
+          loggedUser ? (
+            <div className="mb-6 p-4 rounded-2xl bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] relative z-10 shadow-sm">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  <Link href={`/profile/${encodeURIComponent(loggedUser.username)}`} className="shrink-0">
+                    {loggedUser.profilePicture ? (
+                      <img
+                        src={loggedUser.profilePicture}
+                        alt={loggedUser.name || loggedUser.username}
+                        className="w-12 h-12 rounded-full object-cover ring-2 ring-blue-500/40 bg-zinc-900"
+                      />
+                    ) : (
+                      <div className="w-12 h-12 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white font-black text-lg ring-2 ring-blue-500/30">
+                        {(loggedUser.username?.[0] || loggedUser.name?.[0] || "C").toUpperCase()}
+                      </div>
+                    )}
+                  </Link>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <Link
+                        href={`/profile/${encodeURIComponent(loggedUser.username)}`}
+                        className="text-sm font-black text-[var(--text-primary)] hover:underline truncate"
+                      >
+                        {loggedUser.name || loggedUser.username}
+                      </Link>
+                      {loggedUser.isVerified && (
+                        <ShieldCheck className="w-4 h-4 text-blue-500 shrink-0" title="Verified Creator" />
+                      )}
+                      <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                        @{loggedUser.username}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-blue-500/15 text-blue-400 border border-blue-500/25">
+                        {loggedUser.category || "General"}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[var(--text-secondary)] mt-1 line-clamp-2 leading-relaxed">
+                      {loggedUser.bio
+                        ? loggedUser.bio
+                        : "Add a creator bio, photo & niche category to build audience & Google author trust."}
+                    </p>
+                    {(loggedUser.location || loggedUser.website) && (
+                      <div className="flex items-center gap-3 mt-1 text-[11px] text-zinc-400 flex-wrap">
+                        {loggedUser.location && <span>📍 {loggedUser.location}</span>}
+                        {loggedUser.website && (
+                          <span className="truncate max-w-[200px]">
+                            🌐 {loggedUser.website.replace(/^https?:\/\//i, "")}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTap();
+                      setShowProfileEditor((v) => !v);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600/15 hover:bg-blue-600/25 text-blue-400 border border-blue-500/30 text-xs font-bold transition cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>{showProfileEditor ? "Close Editor" : "Update Profile"}</span>
+                  </button>
+                  <Link
+                    href="/user/update"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 border border-white/10 text-xs font-semibold transition"
+                    title="Open full profile update page (/user/update)"
+                  >
+                    <span>Full Settings</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </Link>
+                </div>
+              </div>
+
+              {showProfileEditor && (
+                <div className="mt-4 pt-4 border-t border-[var(--border-subtle)] space-y-3">
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <div className="relative">
+                      {profileForm.profilePicture ? (
+                        <img
+                          src={profileForm.profilePicture}
+                          alt="Avatar preview"
+                          className="w-14 h-14 rounded-full object-cover border border-white/20 bg-zinc-900"
+                        />
+                      ) : (
+                        <div className="w-14 h-14 rounded-full bg-zinc-800 border border-white/15 flex items-center justify-center text-zinc-400">
+                          <User className="w-6 h-6" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-[200px] space-y-1.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => profileAvatarInputRef.current?.click()}
+                          disabled={uploadingProfileAvatar}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold border border-white/10 cursor-pointer disabled:opacity-50"
+                        >
+                          {uploadingProfileAvatar ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5" />}
+                          <span>{uploadingProfileAvatar ? "Uploading..." : "Change Photo"}</span>
+                        </button>
+                        <input
+                          ref={profileAvatarInputRef}
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) handleProfileAvatarUpload(f);
+                            e.target.value = "";
+                          }}
+                        />
+                        <input
+                          type="url"
+                          value={profileForm.profilePicture}
+                          onChange={(e) => setProfileForm((p) => ({ ...p, profilePicture: e.target.value }))}
+                          placeholder="Or paste avatar image URL..."
+                          className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-xl bg-zinc-900 border border-white/10 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-blue-500"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-bold text-zinc-400 mb-1">Display Name</label>
+                      <input
+                        type="text"
+                        value={profileForm.name}
+                        onChange={(e) => setProfileForm((p) => ({ ...p, name: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-white/10 text-xs sm:text-sm text-white focus:outline-none focus:border-blue-500"
+                        placeholder="Your name"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-zinc-400 mb-1">Creator Niche Category</label>
+                      <select
+                        value={profileForm.category}
+                        onChange={(e) => setProfileForm((p) => ({ ...p, category: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-white/10 text-xs sm:text-sm text-white focus:outline-none focus:border-blue-500"
+                      >
+                        {CREATOR_CATEGORIES.map((c) => (
+                          <option key={c} value={c}>{c}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-zinc-400 mb-1">Bio / About You</label>
+                    <textarea
+                      rows={2}
+                      value={profileForm.bio}
+                      onChange={(e) => setProfileForm((p) => ({ ...p, bio: e.target.value }))}
+                      placeholder="Tell viewers & search engines what you create..."
+                      className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-white/10 text-xs sm:text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-blue-500 resize-none"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-bold text-zinc-400 mb-1">Location</label>
+                      <input
+                        type="text"
+                        value={profileForm.location}
+                        onChange={(e) => setProfileForm((p) => ({ ...p, location: e.target.value }))}
+                        placeholder="e.g. Delhi, India"
+                        className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-white/10 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-zinc-400 mb-1">Website / Channel URL</label>
+                      <input
+                        type="url"
+                        value={profileForm.website}
+                        onChange={(e) => setProfileForm((p) => ({ ...p, website: e.target.value }))}
+                        placeholder="https://..."
+                        className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-white/10 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowProfileEditor(false)}
+                      className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 text-xs font-semibold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveQuickProfile}
+                      disabled={savingProfile}
+                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm cursor-pointer disabled:opacity-50"
+                    >
+                      {savingProfile ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                      <span>{savingProfile ? "Saving..." : "Save Profile"}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="mb-6 p-3.5 rounded-2xl bg-blue-950/25 border border-blue-800/30 flex items-center justify-between gap-3 relative z-10">
+              <div className="text-xs text-zinc-300">
+                <strong className="text-white">Sign in</strong> to display your Creator Profile, Bio &amp; Category on uploads.
+              </div>
+              <Link
+                href="/login?redirect=/upload"
+                className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shrink-0"
+              >
+                Login
+              </Link>
+            </div>
+          )
+        )}
 
         {/* Post Type Selector Tabs */}
         <div className="flex flex-wrap items-center justify-center gap-1.5 p-1.5 bg-[var(--bg-subtle)] border border-[var(--border-subtle)] rounded-2xl mb-6 relative z-10">
@@ -1469,9 +1888,23 @@ export default function UploadPost() {
 
           {/* Category Dropdown */}
           <div>
-            <label className="block text-xs font-bold text-zinc-300 uppercase tracking-wider mb-2">
-              Category
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <label className="block text-xs font-bold text-zinc-300 uppercase tracking-wider">
+                Category ({CATEGORIES.length} Niches)
+              </label>
+              {loggedUser?.category && loggedUser.category !== "General" && category !== loggedUser.category && CATEGORIES.includes(loggedUser.category) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTap();
+                    setCategory(loggedUser.category);
+                  }}
+                  className="text-[11px] font-bold text-blue-400 hover:underline cursor-pointer"
+                >
+                  Use my profile niche ({loggedUser.category})
+                </button>
+              )}
+            </div>
             <div className="relative">
               <select
                 value={category}

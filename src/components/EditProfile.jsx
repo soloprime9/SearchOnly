@@ -35,27 +35,10 @@ import {
   Image as ImageIcon
 } from "lucide-react";
 import { API_BASE, getAuthHeaders } from "@/utils/apiConfig";
+import { CREATOR_CATEGORIES as CATEGORIES } from "@/utils/categories";
 import { toast } from "@/utils/toast";
 import { playPop, playTap, playChime } from "@/utils/soundEffects";
 import { useThemeBackground } from "@/context/ThemeBackgroundContext";
-
-const CATEGORIES = [
-  "General",
-  "Entertainment",
-  "Technology",
-  "Cricket & Sports",
-  "Cinema & Movies",
-  "TV & Reality Shows",
-  "Music & Audio",
-  "Gaming",
-  "Viral & Trending",
-  "News & Current Affairs",
-  "Health & Fitness",
-  "Comedy & Memes",
-  "Education",
-  "Finance & Crypto",
-  "Lifestyle & Travel"
-];
 
 const PRESET_BANNERS = [
   { name: "Cosmic Nebula", url: "https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?w=1600&auto=format&fit=crop&q=80", bg: "from-purple-900 via-indigo-950 to-blue-900" },
@@ -420,9 +403,16 @@ export default function EditProfile({ initialUsername }) {
         { headers }
       );
 
-      // Direct PUT upload to Cloudflare R2
-      await axios.put(urlData.url, compressedFile, {
-        headers: { "Content-Type": compressedFile.type || "image/jpeg" },
+      // Direct PUT upload to Cloudflare R2 (via local dev proxy on localhost)
+      const isLocalBrowser =
+        typeof window !== "undefined" &&
+        (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+      const putTarget = isLocalBrowser ? "/api/local-r2-proxy" : urlData.url;
+      const putHeaders = isLocalBrowser
+        ? { "Content-Type": compressedFile.type || "image/jpeg", "x-r2-signed-url": urlData.url }
+        : { "Content-Type": compressedFile.type || "image/jpeg" };
+      await axios.put(putTarget, compressedFile, {
+        headers: putHeaders,
       });
 
       const publicUrl = urlData.publicUrl;
@@ -553,7 +543,13 @@ export default function EditProfile({ initialUsername }) {
         if (res.data?.token) {
           localStorage.setItem("token", res.data.token);
         }
-        // Notify other components (like navbar, profile header) of changes with full payload
+        try {
+          const prevUser = JSON.parse(localStorage.getItem("user") || "{}");
+          if (prevUser && typeof prevUser === "object") {
+            localStorage.setItem("user", JSON.stringify({ ...prevUser, ...payload }));
+          }
+        } catch (_) {}
+        // Notify other components (like navbar, profile header, upload studio) of changes with full payload
         window.dispatchEvent(new CustomEvent("user_profile_updated", { detail: payload }));
       }
 
@@ -565,7 +561,7 @@ export default function EditProfile({ initialUsername }) {
 
       // Redirect to updated live profile after a short moment
       setTimeout(() => {
-        router.push(`/profile/${cleanUsername}`);
+        router.push(`/profile/${cleanUsername}?updated=1`);
       }, 700);
 
     } catch (err) {
@@ -587,7 +583,7 @@ export default function EditProfile({ initialUsername }) {
         <h2 className="text-xl font-black text-[var(--text-primary)] mb-2">Access Denied</h2>
         <p className="text-sm text-[var(--text-secondary)] mb-6">{authError}</p>
         <Link
-          href={`/login?redirect=/edit/${initialUsername || ""}`}
+          href={`/login?redirect=${encodeURIComponent(initialUsername ? `/edit/${initialUsername}` : "/user/update")}`}
           className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm shadow-md transition-all active:scale-95"
         >
           <span>Log In to Your Account</span>

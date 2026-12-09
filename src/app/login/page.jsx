@@ -62,7 +62,14 @@ const Login = () => {
       toast.success("Welcome back!");
 
       setTimeout(() => {
-        window.location.href = "/";
+        let nextTarget = "/";
+        try {
+          const redir = new URLSearchParams(window.location.search).get("redirect") || "";
+          if (redir.startsWith("/") && !redir.startsWith("//")) {
+            nextTarget = redir;
+          }
+        } catch (_) {}
+        window.location.href = nextTarget;
       }, 1000);
     } catch (error) {
       playPop();

@@ -222,9 +222,22 @@ export default async function Page({ params }) {
                   "@id": `${SITE_ROOT}/profile/${encodeURIComponent(user.username)}#person`,
                   name: user.name || user.username,
                   alternateName: `@${user.username}`,
-                  description: user.bio || `Explore posts and videos shared by ${user.username} on FondPeace.`,
+                  description: user.tagline || user.bio || `Explore posts and videos shared by ${user.username} on FondPeace.`,
                   image: user.profilePicture || `${SITE_ROOT}/Fondpeace.jpg`,
                   url: `${SITE_ROOT}/profile/${encodeURIComponent(user.username)}`,
+                  ...(user.category && user.category !== "General" ? { knowsAbout: user.category } : {}),
+                  ...(user.location ? { homeLocation: { "@type": "Place", name: user.location } } : {}),
+                  ...(() => {
+                    const links = [];
+                    if (user.website) links.push(user.website.startsWith("http") ? user.website : `https://${user.website}`);
+                    const sl = user.socialLinks || {};
+                    if (sl.youtube) links.push(sl.youtube.startsWith("http") ? sl.youtube : `https://youtube.com/@${sl.youtube.replace(/^@/, "")}`);
+                    if (sl.instagram) links.push(sl.instagram.startsWith("http") ? sl.instagram : `https://instagram.com/${sl.instagram.replace(/^@/, "")}`);
+                    if (sl.twitter) links.push(sl.twitter.startsWith("http") ? sl.twitter : `https://x.com/${sl.twitter.replace(/^@/, "")}`);
+                    if (sl.linkedin) links.push(sl.linkedin.startsWith("http") ? sl.linkedin : `https://linkedin.com/in/${sl.linkedin.replace(/^@/, "")}`);
+                    if (sl.github) links.push(sl.github.startsWith("http") ? sl.github : `https://github.com/${sl.github.replace(/^@/, "")}`);
+                    return links.length ? { sameAs: links } : {};
+                  })(),
                   interactionStatistic: {
                     "@type": "InteractionCounter",
                     interactionType: "https://schema.org/FollowAction",

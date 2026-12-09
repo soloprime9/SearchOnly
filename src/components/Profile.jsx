@@ -170,6 +170,10 @@ const Profile = ({ username: propUsername, initialProfile = null }) => {
         }
       }
 
+      const isFresh =
+        typeof window !== "undefined" &&
+        new URLSearchParams(window.location.search).get("updated") === "1";
+
       try {
         setLoading(true);
         let resolvedProfile = null;
@@ -177,9 +181,10 @@ const Profile = ({ username: propUsername, initialProfile = null }) => {
         // Tier 1: Try authenticated endpoint if logged in
         if (token) {
           try {
-            const res = await axios.get(`${API_BASE}/user/profile/${encodeURIComponent(cleanName)}`, {
-              headers: { "x-auth-token": token },
-            });
+            const res = await axios.get(
+              `${API_BASE}/user/profile/${encodeURIComponent(cleanName)}${isFresh ? "?fresh=1" : ""}`,
+              { headers: { "x-auth-token": token } }
+            );
             if (res.data?.Profile?.user) {
               resolvedProfile = res.data.Profile;
             }
@@ -189,7 +194,9 @@ const Profile = ({ username: propUsername, initialProfile = null }) => {
         // Tier 2: Try public endpoint
         if (!resolvedProfile) {
           try {
-            const res = await axios.get(`${API_BASE}/user/profile-public/${encodeURIComponent(cleanName)}`);
+            const res = await axios.get(
+              `${API_BASE}/user/profile-public/${encodeURIComponent(cleanName)}${isFresh ? "?fresh=1" : ""}`
+            );
             if (res.data?.Profile?.user) {
               resolvedProfile = res.data.Profile;
             }
@@ -549,7 +556,7 @@ const Profile = ({ username: propUsername, initialProfile = null }) => {
             <div className="flex items-center gap-1.5">
               {isOwner && (
                 <Link
-                  href={`/edit/${user.username}`}
+                  href="/user/update"
                   onClick={() => playTap()}
                   className="px-2.5 py-1 rounded-full bg-black/40 hover:bg-black/60 backdrop-blur-md text-white text-[11px] font-bold border border-white/20 transition-all active:scale-95 flex items-center gap-1"
                 >
@@ -584,7 +591,7 @@ const Profile = ({ username: propUsername, initialProfile = null }) => {
             </span>
             {isOwner && (
               <Link
-                href={`/edit/${user.username}`}
+                href="/user/update"
                 onClick={() => playTap()}
                 className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[var(--bg-subtle)] hover:bg-[var(--bg-surface-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] transition"
               >
@@ -671,7 +678,7 @@ const Profile = ({ username: propUsername, initialProfile = null }) => {
                 {isOwner ? (
                   <>
                     <Link
-                      href={`/edit/${user.username}`}
+                      href="/user/update"
                       onClick={() => playTap()}
                       className="px-4 py-1.5 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] text-xs font-bold border border-[var(--border-subtle)] transition active:scale-95 shadow-xs flex items-center gap-1.5"
                     >
@@ -780,7 +787,7 @@ const Profile = ({ username: propUsername, initialProfile = null }) => {
           ) : isOwner ? (
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-blue-500/10 border border-blue-500/20 text-xs font-medium text-blue-500">
               <span>Introduce yourself to your community</span>
-              <Link href={`/edit/${user.username}`} className="underline font-bold hover:text-blue-400">
+              <Link href="/user/update" className="underline font-bold hover:text-blue-400">
                 Add Bio
               </Link>
             </div>
@@ -849,7 +856,7 @@ const Profile = ({ username: propUsername, initialProfile = null }) => {
           {isOwner ? (
             <>
               <Link
-                href={`/edit/${user.username}`}
+                href="/user/update"
                 onClick={() => playTap()}
                 className="flex-1 py-2 rounded-xl bg-[var(--bg-surface)] text-[var(--text-primary)] text-xs font-bold border border-[var(--border-subtle)] text-center shadow-xs flex items-center justify-center gap-1.5"
               >

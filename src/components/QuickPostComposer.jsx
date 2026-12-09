@@ -4,6 +4,7 @@ import React, { useState, useRef } from "react";
 import Link from "next/link";
 import axios from "axios";
 import { getApiBase, getAuthHeaders } from "@/utils/apiConfig";
+import { POST_CATEGORIES as CATEGORIES } from "@/utils/categories";
 import { isBlockedAdultOrSpam } from "@/utils/uploadModeration";
 import { toast } from "@/utils/toast";
 import { playPop, playChime } from "@/utils/soundEffects";
@@ -23,15 +24,6 @@ import {
   Globe,
   Video,
 } from "lucide-react";
-
-const CATEGORIES = [
-  "Entertainment",
-  "Technology",
-  "Trending News",
-  "Cricket",
-  "Shorts",
-  "TV Shows",
-];
 
 const QUICK_TAGS = ["#FondPeace", "#Trending", "#Tech", "#Shorts", "#Cricket", "#Buzz"];
 
